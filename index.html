@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>เช็คอินเข้า-ออกงาน</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    body { font-family: sans-serif; background: #f4f6f9; margin: 0; padding: 20px; text-align: center; }
+    .card { background: #fff; max-width: 380px; margin: auto; padding: 24px; border-radius: 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.08); }
+    .badge { padding: 12px; border-radius: 10px; margin: 14px 0; font-size: 14px; line-height: 1.5; }
+    .badge-wait { background: #eef2f7; color: #475569; }
+    .badge-ok { background: #e8f8ef; color: #0b7a3b; font-weight: bold; }
+    .badge-fail { background: #fdecec; color: #c62828; font-weight: bold; }
+    button { width: 100%; padding: 14px; margin: 6px 0; font-size: 16px; border: none; border-radius: 8px; color: #fff; cursor: pointer; }
+    .btn-in { background: #06c755; }
+    .btn-out { background: #e65100; }
+    .btn-refresh { background: #64748b; font-size: 14px; padding: 10px; }
+    button:disabled { background: #cbd5e1; color: #64748b; cursor: not-allowed; }
+    #status { margin-top: 14px; font-size: 14px; color: #334155; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>ระบบเช็คอินเข้า-ออกงาน</h2>
+    <p id="userName">กำลังเชื่อมต่อ LINE...</p>
+    <div id="locationBox" class="badge badge-wait">กำลังตรวจสอบพิกัด GPS...</div>
+
+    <button id="btnIn" class="btn-in" onclick="submitCheckIn('เข้างาน')" disabled>เช็คอินเข้างาน</button>
+    <button id="btnOut" class="btn-out" onclick="submitCheckIn('ออกงาน')" disabled>เช็คเอาท์ออกงาน</button>
+    <button class="btn-refresh" onclick="checkLocation()">รีเฟรชพิกัด GPS ใหม่</button>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    // จุดที่ 1: เว้นไว้ก่อน เดี๋ยวค่อยกลับมาใส่หลังจากสร้าง LINE LIFF เสร็จ
+    const LIFF_ID = "YOUR_LIFF_ID";
+
+    // จุดที่ 2: วางลิงก์ Web App URL (ที่ลงท้ายด้วย /exec) แทนที่ข้อความด้านในเครื่องหมายคำพูด
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbzfRt3xmWXcyhNQDz-r-QYjK-u5Rq-o6tzedmOSzPMvL2DAHlkbZAPsGVf_CgoLWeH6/exec";
+
+    // จุดที่ 3: แก้ชื่อและพิกัด lat, lng, radius ให้ตรงกับที่ใส่ไว้ใน Google Apps Script
+    const ALLOWED_ZONES = [
+      { name: "สำนักงานใหญ่", lat: 13.853730665934597, lng: 100.55831756340103, radius: 1000 }
+    ];
+
+    let userProfile = null;
+    let currentCoords = null;
+
+    async function init() {
+      try {
+        await liff.init({ liffId: LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+        userProfile = await liff.getProfile();
+        document.getElementById("userName").innerText = "ผู้ใช้งาน: " + userProfile.displayName;
+        checkLocation();
+      } catch (err) {
+        document.getElementById("status").innerText = "เปิดระบบไม่สำเร็จ: " + err.message;
+      }
+    }
+
+    function checkLocation() {
+      const box = document.getElementById("locationBox");
+      toggleActionButtons(true);
+      box.className = "badge badge-wait";
+      box.innerText = "กำลังดึงพิกัด GPS...";
+
+      if (!navigator.geolocation) {
+        box.className = "badge badge-fail";
+        box.innerText = "อุปกรณ์ไม่รองรับการดึงพิกัด GPS";
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          currentCoords = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            acc: Math.round(pos.coords.accuracy)
+          };
+
+          let matched = null;
+          let nearest = null;
+          let minDist = Infinity;
+
+          for (const z of ALLOWED_ZONES) {
+            const d = Math.round(getDistance(z.lat, z.lng, currentCoords.lat, currentCoords.lng));
+            if (d < minDist) { minDist = d; nearest = z; }
+            if (d <= z.radius) { matched = { name: z.name, dist: d }; break; }
+          }
+
+          if (matched) {
+            box.className = "badge badge-ok";
+            box.innerHTML = `อยู่ในพื้นที่: ${matched.name}<br>ห่างจากจุดเช็คอิน ${matched.dist} เมตร (±${currentCoords.acc} ม.)`;
+            toggleActionButtons(false);
+          } else {
+            box.className = "badge badge-fail";
+            box.innerHTML = `อยู่นอกพื้นที่ที่กำหนด<br>ห่างจาก ${nearest.name} ${minDist} เมตร (กำหนดไม่เกิน ${nearest.radius} เมตร)`;
+            toggleActionButtons(true);
+          }
+        },
+        () => {
+          box.className = "badge badge-fail";
+          box.innerText = "ดึงพิกัดไม่ได้ กรุณาเปิด Location และอนุญาตสิทธิ์ให้ LINE";
+          toggleActionButtons(true);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    }
+
+    async function submitCheckIn(type) {
+      if (!userProfile || !currentCoords) return;
+      const statusEl = document.getElementById("status");
+      toggleActionButtons(true);
+      statusEl.innerText = "กำลังบันทึกข้อมูล...";
+
+      try {
+        const res = await fetch(GAS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            userId: userProfile.userId,
+            displayName: userProfile.displayName,
+            type: type,
+            lat: currentCoords.lat,
+            lng: currentCoords.lng
+          })
+        });
+        const result = await res.json();
+
+        if (result.status === "ok") {
+          statusEl.innerHTML = `บันทึก <b>${type}</b> สำเร็จเวลา ${result.time}`;
+
+          if (liff.isInClient()) {
+            try {
+              await liff.sendMessages([{
+                type: "text",
+                text: `ลงเวลา${type}สำเร็จ\nสถานที่: ${result.zoneName} (${result.distance} ม.)\nเวลา: ${result.time}`
+              }]);
+              liff.closeWindow();
+            } catch (msgErr) {}
+          }
+        } else if (result.status === "out_of_range") {
+          statusEl.innerText = `บันทึกไม่สำเร็จ: อยู่นอกพื้นที่ ${result.nearestZone} (${result.distance} เมตร)`;
+          checkLocation();
+        } else {
+          statusEl.innerText = "เกิดข้อผิดพลาด: " + result.message;
+          toggleActionButtons(false);
+        }
+      } catch (err) {
+        statusEl.innerText = "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ: " + err.message;
+        toggleActionButtons(false);
+      }
+    }
+
+    function toggleActionButtons(disabled) {
+      document.getElementById("btnIn").disabled = disabled;
+      document.getElementById("btnOut").disabled = disabled;
+    }
+
+    function getDistance(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = deg => deg * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    init();
+  </script>
+</body>
+</html>
