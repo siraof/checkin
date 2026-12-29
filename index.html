@@ -94,7 +94,7 @@
 
           if (matched) {
             box.className = "badge badge-ok";
-            box.innerHTML = `อยู่ในพื้นที่: ${matched.name}<br>ห่างจากจุดเช็คอิน ${matched.dist} เมตร (±${currentCoords.acc} ม.)`;
+            box.innerHTML = `อยู่ในพื้นที่: ${matched.name}`;
             toggleActionButtons(false);
           } else {
             box.className = "badge badge-fail";
@@ -138,7 +138,7 @@
             try {
               await liff.sendMessages([{
                 type: "text",
-                text: `ลงเวลา${type}สำเร็จ\nสถานที่: ${result.zoneName} (${result.distance} ม.)\nเวลา: ${result.time}`
+                text: `ลงเวลา${type}สำเร็จ\nสถานที่: ${result.zoneName}\nเวลา: ${result.time}`
               }]);
               liff.closeWindow();
             } catch (msgErr) {}
